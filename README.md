@@ -234,7 +234,7 @@ Both schedule `/bin/sh <installed-repo>/maintain.sh update`, without sudo. Absol
 
 The maintenance command never calls initialization after updating. Updating linked files does not forcibly reload running shells or applications.
 
-Ghostty uses JetBrainsMono Nerd Font Mono for its main font and NAVER's [D2Coding](https://github.com/naver/d2-coding-font) for Hangul. The macOS `--homebrew` bundle installs both. On an existing Mac, run `brew install --cask font-d2coding` after updating and restart Ghostty; maintenance does not install the font.
+Ghostty uses JetBrainsMono Nerd Font Mono for its main font and [Pretendard](https://github.com/orioncactus/pretendard) for Hangul. The macOS `--homebrew` bundle installs both. On an existing Mac without Pretendard, run `brew install --cask font-pretendard` after updating, then restart Ghostty; maintenance does not install the font.
 
 ## Per-machine overrides
 
