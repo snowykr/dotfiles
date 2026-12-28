@@ -84,6 +84,22 @@ with tempfile.TemporaryDirectory(prefix='dotfiles-shell-') as temporary:
             raise AssertionError(f'{name} failed: {completed.stdout!r} {completed.stderr!r}')
         return result.read_bytes()
 
+    # A script with a shebang would lose argv[0] when the kernel starts its interpreter.
+    if hasattr(sys, 'orig_argv'):
+        (tools / 'bun').symlink_to(sys.executable)
+        dev = root / 'development checkout'
+        entry = dev / 'packages/coding-agent/src/cli.ts'
+        entry.parent.mkdir(parents=True)
+        entry.write_text('import sys\nprint(sys.orig_argv[0], *sys.argv, sep="|")\n')
+        actual = run('zsh', '''
+            . "$COMMON"
+            gjcdev --resume "session id" > "$RESULT"
+            bun "$GJCDEV_REPO/packages/coding-agent/src/cli.ts" >> "$RESULT"
+        ''', extra={'COMMON': str(repo / 'shell/common.sh'), 'GJCDEV_REPO': str(dev)})
+        check(actual, f'gjc|{entry}|--resume|session id\nbun|{entry}\n'.encode(),
+              'Ovis recognizes gjcdev without renaming unrelated Bun launches')
+        (tools / 'bun').unlink()
+
     for name in shells:
         link = home / f'.{name}rc'
         for relative in (False, True):

@@ -70,6 +70,7 @@ gjcdev() {
             git switch dev && git pull --ff-only && bun install --frozen-lockfile && bun run build:native
         )
     else
-        bun "$repo/packages/coding-agent/src/cli.ts" "$@"
+        # zsh: let Ovis match the foreground process to the GJC extension's session.
+        ARGV0=gjc bun "$repo/packages/coding-agent/src/cli.ts" "$@"
     fi
 }
