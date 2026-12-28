@@ -84,6 +84,33 @@ with tempfile.TemporaryDirectory(prefix='dotfiles-shell-') as temporary:
             raise AssertionError(f'{name} failed: {completed.stdout!r} {completed.stderr!r}')
         return result.read_bytes()
 
+    # Shebangs and macOS framework Python can replace argv[0] before the test sees it.
+    subprocess.run(['cc', '-x', 'c', '-', '-o', tools / 'bun'], check=True, input=b'''
+        #include <stdio.h>
+        int main(int argc, char **argv) {
+            for (int i = 0; i < argc; ++i) puts(argv[i]);
+            return 0;
+        }
+    ''')
+    dev = root / 'development checkout'
+    cli = dev / 'packages/coding-agent/src/cli.ts'
+    cli.parent.mkdir(parents=True)
+    cli.touch()
+    for name in shells:
+        actual = run(name, '''
+            . "$COMMON"
+            gjcdev > "$RESULT"
+            gjcdev --resume "session id" >> "$RESULT"
+            gjcdev update >> "$RESULT"
+            bun unrelated >> "$RESULT"
+        ''', extra={'COMMON': str(repo / 'shell/common.sh'), 'GJCDEV_REPO': str(dev)})
+        argv0 = 'gjc' if name == 'zsh' else 'bun'
+        check(actual.decode().splitlines(),
+              [argv0, str(cli), argv0, str(cli), '--resume', 'session id',
+               'bun', str(repo / 'shell/../scripts/update-gjcdev.mjs'), str(dev), 'bun', 'unrelated'],
+              f'{name} Ovis process identity only on Zsh CLI launches')
+    (tools / 'bun').unlink()
+
     for name in shells:
         link = home / f'.{name}rc'
         for relative in (False, True):
@@ -111,10 +138,6 @@ with tempfile.TemporaryDirectory(prefix='dotfiles-shell-') as temporary:
                   'done > "$RESULT"'), b'', f'{name} removed aliases')
 
     # Loading a profile or launching without a checkout must not trigger installation.
-    dev = root / 'custom dev'
-    cli = dev / 'packages/coding-agent/src/cli.ts'
-    cli.parent.mkdir(parents=True)
-    cli.touch()
     updater = checkout.parent / 'scripts/update-gjcdev.mjs'
     updater.parent.mkdir()
     updater.touch()

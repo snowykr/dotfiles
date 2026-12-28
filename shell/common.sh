@@ -89,6 +89,11 @@ gjcdev() {
     else
         cli="$repo/packages/coding-agent/src/cli.ts"
         [ -f "$cli" ] || { printf 'GJC CLI not found at %s; run gjcdev update\n' "$cli" >&2; return 1; }
-        bun "$cli" "$@"
+        if [ -n "${ZSH_VERSION:-}" ]; then
+            # Let Ovis match the foreground process to the GJC extension's session.
+            ARGV0=gjc bun "$cli" "$@"
+        else
+            bun "$cli" "$@"
+        fi
     fi
 }
