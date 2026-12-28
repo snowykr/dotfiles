@@ -33,7 +33,6 @@ export NVM_DIR="$HOME/.nvm"
 [[ -s "$NVM_DIR/nvm.sh" ]] && source "$NVM_DIR/nvm.sh"
 [[ -s "$HOME/.bun/_bun" ]] && source "$HOME/.bun/_bun"
 
-GJCDEV_REPO="$HOME/Documents/coding/gajae-code-upstream"
 _dotfiles_zsh_source=$(readlink "$HOME/.zshrc")
 if [[ -n "$_dotfiles_zsh_source" ]]; then
     [[ "$_dotfiles_zsh_source" == /* ]] || _dotfiles_zsh_source="$HOME/$_dotfiles_zsh_source"

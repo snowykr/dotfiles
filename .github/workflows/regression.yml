@@ -52,7 +52,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for suite in initialize maintain scheduler install-tools local-overrides shell; do
+          for suite in initialize maintain scheduler install-tools local-overrides shell gjcdev; do
             sh "scripts/test-$suite.sh"
           done
           nvim --headless -u NONE -l scripts/test-nvim.lua

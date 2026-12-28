@@ -3,11 +3,18 @@ param(
     [switch] $NoTools,
     [switch] $NoGitConfig,
     [switch] $NoProfile,
+    [switch] $GjcDev,
     [string] $ProfilePath = $PROFILE.CurrentUserAllHosts
 )
 
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Run this installer on Windows.' }
+if ($GjcDev -and $NoTools) { throw '-GjcDev cannot be combined with -NoTools.' }
+if ($GjcDev -and $PSScriptRoot -match '[;%]') { throw 'Cannot add a checkout path containing ; or % to PATH.' }
+if ($GjcDev -and $env:GJCDEV_REPO -match '[\\/]\.\.([\\/]|$)') { throw 'GJCDEV_REPO must not contain .. components.' }
+if ($GjcDev -and $env:GJCDEV_REPO -and $env:GJCDEV_REPO -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)') {
+    throw "GJCDEV_REPO must be an absolute path: $($env:GJCDEV_REPO)"
+}
 
 function Find-Tool([string] $Name) {
     Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -24,9 +31,58 @@ function Refresh-ToolPath {
     foreach ($scope in 'Machine', 'User') {
         $paths += [Environment]::GetEnvironmentVariable('Path', $scope) -split ';'
     }
+    if ($GjcDev) {
+        $bunRoot = if ($env:BUN_INSTALL) { $env:BUN_INSTALL } else { Join-Path $HOME '.bun' }
+        $paths += (Join-Path $bunRoot 'bin')
+    }
     $paths += (Join-Path $HOME '.cargo\bin')
     $paths += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links')
     $env:Path = ($paths | Where-Object { $_ } | Select-Object -Unique) -join ';'
+}
+
+function Get-UserPathRegistry {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $false)
+    if (-not $key) {
+        return @{ Value = $null; Kind = [Microsoft.Win32.RegistryValueKind]::ExpandString }
+    }
+    try {
+        $value = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($null -eq $value) {
+            return @{ Value = $null; Kind = [Microsoft.Win32.RegistryValueKind]::ExpandString }
+        }
+        return @{ Value = [string] $value; Kind = $key.GetValueKind('Path') }
+    } finally { $key.Close() }
+}
+
+function Set-UserPathRegistry([string] $Value, [Microsoft.Win32.RegistryValueKind] $Kind) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try { $key.SetValue('Path', $Value, $Kind) }
+    finally { $key.Close() }
+}
+
+function Add-GjcDevPath {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string] $Directory)
+
+    # Expand only REG_EXPAND_SZ entries for comparison; preserve original text and type.
+    $before = Get-UserPathRegistry
+    $path = $before.Value
+    foreach ($entry in ($path -split ';')) {
+        $candidate = $entry.Trim().Trim('"')
+        if ($before.Kind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+            $candidate = [Environment]::ExpandEnvironmentVariables($candidate)
+        }
+        if ($candidate.Replace('/', '\').TrimEnd('\') -ieq $Directory) { return }
+    }
+    if (-not $PSCmdlet.ShouldProcess($Directory, 'Append gjcdev launcher directory to user PATH')) { return }
+    $current = Get-UserPathRegistry
+    if ($current.Value -cne $path -or $current.Kind -ne $before.Kind) {
+        throw 'User PATH changed during installation. Rerun setup.'
+    }
+    if ($path -and -not $path.EndsWith(';')) { $path += ';' }
+    Set-UserPathRegistry ($path + $Directory) $before.Kind
+    $env:Path += ";$Directory"
+    Write-Host 'Sign out and back in to refresh PATH for other applications.'
 }
 
 function Install-WingetTool([string] $Command, [string] $Id, [string[]] $Extra = @()) {
@@ -99,6 +155,21 @@ if (-not $NoTools) {
         } else {
             Install-WingetTool 'nvm.exe' 'CoreyButler.NVMforWindows'
         }
+    }
+}
+
+if ($GjcDev) {
+    $repo = if ($env:GJCDEV_REPO) { $env:GJCDEV_REPO } else { Join-Path $HOME 'gjc-upstream-dev' }
+    $updater = Join-Path $PSScriptRoot 'scripts\update-gjcdev.mjs'
+    $updateApproved = $PSCmdlet.ShouldProcess($repo, 'Install or update the GJC development checkout')
+    if ($updateApproved) {
+        if (-not (Test-Path -LiteralPath $updater -PathType Leaf)) { throw "GJC update script is missing at $updater." }
+        $bun = Find-Tool 'bun.exe'
+        if (-not $bun) { throw 'Bun is missing. Open a new session and rerun setup with -GjcDev.' }
+        Invoke-Checked $bun.Source @($updater, $repo)
+    }
+    if ($updateApproved -or $WhatIfPreference) {
+        Add-GjcDevPath -Directory (Join-Path $PSScriptRoot 'config\cmd')
     }
 }
 

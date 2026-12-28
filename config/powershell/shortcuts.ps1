@@ -94,21 +94,38 @@ function kps {
 }
 
 function gjcdev {
+    if ($args.Count -and $args[0] -ceq 'update' -and $args.Count -ne 1) {
+        throw 'Usage: gjcdev update'
+    }
     $repo = if ($env:GJCDEV_REPO) { $env:GJCDEV_REPO } else { Join-Path $HOME 'gjc-upstream-dev' }
+    if ($repo -match '[\\/]\.\.([\\/]|$)') { throw 'GJCDEV_REPO must not contain .. components.' }
+    if ($repo -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)') {
+        throw "GJCDEV_REPO must be an absolute path: $repo"
+    }
+    if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
+        throw 'Bun is missing. Install Bun, then run gjcdev update.'
+    }
     if ($args.Count -and $args[0] -ceq 'update') {
-        if ($args.Count -ne 1) { throw 'Usage: gjcdev update' }
-        Push-Location -LiteralPath $repo -ErrorAction Stop
-        try {
-            $changes = git status --porcelain
-            if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Development checkout has local changes or is not readable.' }
-            git switch dev
-            if ($LASTEXITCODE -ne 0) { return }
-            git pull --ff-only
-            if ($LASTEXITCODE -ne 0) { return }
-            bun install --frozen-lockfile
-            if ($LASTEXITCODE -eq 0) { bun run build:native }
-        } finally { Pop-Location }
+        $updater = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\update-gjcdev.mjs'
+        if (-not (Test-Path -LiteralPath $updater -PathType Leaf)) {
+            throw "GJC update script is missing at $updater. Reinstall the dotfiles checkout."
+        }
+        bun $updater $repo
     } else {
-        bun (Join-Path $repo 'packages\coding-agent\src\cli.ts') @args
+        $cli = Join-Path $repo 'packages\coding-agent\src\cli.ts'
+        if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+            throw "GJC CLI is not installed at $cli. Run gjcdev update to install or update it."
+        }
+        if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
+            # Legacy PowerShell drops empty argv and embedded quotes. Quote for the
+            # Windows native parser, doubling backslashes before quotes and at the end.
+            [string[]] $quoted = foreach ($arg in $args) {
+                $escaped = [string]$arg -replace '(\\*)"', '$1$1""' -replace '(\\+)$', '$1$1'
+                '"' + $escaped + '"'
+            }
+            bun $cli @quoted
+        } else {
+            bun $cli @args
+        }
     }
 }

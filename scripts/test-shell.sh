@@ -84,6 +84,33 @@ with tempfile.TemporaryDirectory(prefix='dotfiles-shell-') as temporary:
             raise AssertionError(f'{name} failed: {completed.stdout!r} {completed.stderr!r}')
         return result.read_bytes()
 
+    # Shebangs and macOS framework Python can replace argv[0] before the test sees it.
+    subprocess.run(['cc', '-x', 'c', '-', '-o', tools / 'bun'], check=True, input=b'''
+        #include <stdio.h>
+        int main(int argc, char **argv) {
+            for (int i = 0; i < argc; ++i) puts(argv[i]);
+            return 0;
+        }
+    ''')
+    dev = root / 'development checkout'
+    cli = dev / 'packages/coding-agent/src/cli.ts'
+    cli.parent.mkdir(parents=True)
+    cli.touch()
+    for name in shells:
+        actual = run(name, '''
+            . "$COMMON"
+            gjcdev > "$RESULT"
+            gjcdev --resume "session id" >> "$RESULT"
+            gjcdev update >> "$RESULT"
+            bun unrelated >> "$RESULT"
+        ''', extra={'COMMON': str(repo / 'shell/common.sh'), 'GJCDEV_REPO': str(dev)})
+        argv0 = 'gjc' if name == 'zsh' else 'bun'
+        check(actual.decode().splitlines(),
+              [argv0, str(cli), argv0, str(cli), '--resume', 'session id',
+               'bun', str(repo / 'shell/../scripts/update-gjcdev.mjs'), str(dev), 'bun', 'unrelated'],
+              f'{name} Ovis process identity only on Zsh CLI launches')
+    (tools / 'bun').unlink()
+
     for name in shells:
         link = home / f'.{name}rc'
         for relative in (False, True):
@@ -109,6 +136,32 @@ with tempfile.TemporaryDirectory(prefix='dotfiles-shell-') as temporary:
                   'for shortcut in ll la tsw tnw tkw ocrc omorc; do '
                   'if alias "$shortcut" >/dev/null 2>&1; then printf "%s\\n" "$shortcut"; fi; '
                   'done > "$RESULT"'), b'', f'{name} removed aliases')
+
+    # Loading a profile or launching without a checkout must not trigger installation.
+    updater = checkout.parent / 'scripts/update-gjcdev.mjs'
+    updater.parent.mkdir()
+    updater.touch()
+    (tools / 'bun').write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$RESULT"\nexit 17\n')
+    (tools / 'bun').chmod(0o755)
+    for name in shells:
+        load = f'. "$HOME/.{name}rc"; '
+        check(run(name, load + 'gjcdev --version && exit 1; gjcdev update extra && exit 1; '
+                  'printf done >> "$RESULT"'), b'done', f'{name} no implicit bootstrap')
+        check(run(name, load + 'gjcdev --flag "two words"; test "$?" = 17',
+                  extra={'GJCDEV_REPO': str(dev)}),
+              f'{cli}\n--flag\ntwo words\n'.encode(), f'{name} CLI path, argv and status')
+        actual = run(name, load + 'gjcdev update; test "$?" = 17').decode().splitlines()
+        check([Path(arg).resolve() for arg in actual], [updater.resolve(), (home / 'gjc-upstream-dev').resolve()],
+              f'{name} explicit bootstrap')
+
+    # A machine-local Mac override must win even when reloading an older shell.
+    local = home / '.config/dotfiles/local/shell.sh'
+    local.parent.mkdir(parents=True)
+    local.write_text('export GJCDEV_REPO="$HOME/legacy dev"\n')
+    check(run('zsh', 'GJCDEV_REPO=/old; . "$HOME/.zshrc"; . "$HOME/.zshrc"; '
+              'printf "%s" "$GJCDEV_REPO" > "$RESULT"'),
+          str(home / 'legacy dev').encode(), 'Zsh machine-local checkout survives reload')
+    local.unlink()
 
     # Both intentional architecture orders survive repeated sourcing and deduplication.
     for first, second in ((native, intel), (intel, native)):
