@@ -155,7 +155,7 @@ TEST_LOG="$root/brew-log" HOME="$root/apps" "$repo/initialize.sh" --homebrew --n
     printf '%s\n' '#!/bin/sh' '[ "$*" = "install -g bun" ] || exit 1' \
         'mv "${0%/*}/bun-package" "${0%/*}/bun"' > "$setup/npm"
     chmod +x "$setup/npm"
-    for tool in uname dirname git date mkdir mv ln readlink cat; do
+    for tool in uname dirname git date mkdir mv ln readlink cat tr; do
         ln -s "$(command -v "$tool")" "$setup/$tool"
     done
     PATH="$setup"
@@ -165,6 +165,16 @@ TEST_LOG="$root/brew-log" HOME="$root/apps" "$repo/initialize.sh" --homebrew --n
     for dest in "$HOME/.config/nvim/dev" "$root/alias-config/nvim/dev" "$setup/dev" "$HOME/../ambiguous"; do
         if GJCDEV_REPO="$dest" "$setup/initialize.sh" --gjcdev; then exit 1; fi
     done
+    for suffix in '' '/' '/.' '/.//'; do
+        if XDG_CONFIG_HOME="$GJCDEV_REPO/config" GJCDEV_REPO="$GJCDEV_REPO$suffix" "$setup/initialize.sh" --gjcdev; then exit 1; fi
+    done
+    mv "$HOME/.config/nvim" "$root/external nvim"
+    ln -s "$root/external nvim" "$HOME/.config/nvim"
+    mkdir "$root/external nvim/subdir"
+    ln -s "$HOME/.config/nvim/subdir" "$root/nested-alias"
+    if GJCDEV_REPO="$root/nested-alias/dev" "$setup/initialize.sh" --gjcdev; then exit 1; fi
+    if GJCDEV_REPO="$root/alias-config/nvim/dev" "$setup/initialize.sh" --gjcdev; then exit 1; fi
+    if MOCK_OS=Darwin GJCDEV_REPO="$HOME/.config/GHOSTTY/CONFIG/dev" "$setup/initialize.sh" --gjcdev --no-macos; then exit 1; fi
     "$setup/initialize.sh" --gjcdev --dry-run
     [ ! -e "$HOME/calls" ] && [ ! -e "$HOME/.gitconfig" ] || exit 1
     "$setup/initialize.sh"

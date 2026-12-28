@@ -62,6 +62,26 @@ case "$config_dir" in
     /*) ;;
     *) printf 'XDG_CONFIG_HOME must be an absolute path\n' >&2; exit 2 ;;
 esac
+# A later link/backup must not move or hide GJC, or write inside its checkout.
+# Compare every component before following symlinks, including missing parents.
+check_gjc_overlap() {
+    [ "$with_gjcdev" -eq 1 ] || return 0
+    [ -n "${gjcdev_physical:-}" ] || return 0
+    left=$1 right=$gjcdev_physical
+    if [ "$os" = Darwin ]; then
+        left=$(printf '%s' "$left" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+        right=$(printf '%s' "$right" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+    fi
+    case "$left/" in
+        "$right/"*) printf 'GJC checkout contains %s\n' "$destination" >&2; exit 2 ;;
+    esac
+    if [ "$2" = final ]; then
+        case "$right/" in
+            "$left/"*) printf 'GJC checkout overlaps %s\n' "$destination" >&2; exit 2 ;;
+        esac
+    fi
+}
+
 # Resolve parents only: the final component may already be our correct symlink.
 # Walk even missing parents without creating them, before any setup side effects.
 validate_destination() (
@@ -76,12 +96,32 @@ validate_destination() (
             printf 'Invalid destination path: %s\n' "$destination" >&2; exit 2 ;;
     esac
     remaining=${destination#/}
+    links=0
     physical=/
     while [ "${remaining#*/}" != "$remaining" ]; do
         component=${remaining%%/*}
         remaining=${remaining#*/}
         case "$component" in ''|.) continue ;; esac
         candidate=${physical%/}/$component
+        check_gjc_overlap "$candidate" parent
+        if [ "${2:-}" = gjcdev ] && [ -L "$candidate" ]; then
+            # Inspect intermediate components of the link target too. pwd -P alone
+            # would hide a traversal through a link that setup later replaces.
+            links=$((links + 1))
+            [ "$links" -le 40 ] && [ -d "$candidate" ] || {
+                printf 'Invalid GJC checkout parent: %s\n' "$candidate" >&2; exit 2
+            }
+            for managed in "$HOME/.${mode}rc" "$config_dir/nvim" "$config_dir/ghostty/config"; do
+                if [ -L "$managed" ] && [ "$candidate" -ef "$managed" ]; then
+                    printf 'GJC checkout traverses managed symlink: %s\n' "$managed" >&2
+                    exit 2
+                fi
+            done
+            link_target=$(readlink "$candidate") || exit 2
+            case "$link_target" in /*) physical=/ ;; esac
+            remaining=$link_target/$remaining
+            continue
+        fi
         if [ -e "$candidate" ] || [ -L "$candidate" ]; then
             physical=$(CDPATH='' cd -- "$candidate" && pwd -P && printf '.') || {
                 printf 'Cannot resolve destination parent: %s\n' "$candidate" >&2
@@ -115,18 +155,21 @@ validate_destination() (
     fi
     if [ "${2:-}" = gjcdev ]; then
         printf '%s\n' "${physical%/}/$remaining"
-    elif [ "$with_gjcdev" -eq 1 ]; then
-        # A later link/backup must not move or hide the newly installed checkout.
-        case "$gjcdev_physical/" in
-            "${physical%/}/$remaining/"*) printf 'GJC checkout overlaps %s\n' "$destination" >&2; exit 2 ;;
-        esac
-        case "$gjcdev_checkout/" in
-            "$destination/"*) printf 'GJC checkout overlaps %s\n' "$destination" >&2; exit 2 ;;
-        esac
+    else
+        check_gjc_overlap "${physical%/}/$remaining" final
     fi
 )
+gjcdev_physical=
 if [ "$with_gjcdev" -eq 1 ]; then
     gjcdev_checkout=${GJCDEV_REPO:-$HOME/gjc-upstream-dev}
+    while :; do
+        case "$gjcdev_checkout" in
+            /) printf 'GJC checkout cannot be the filesystem root\n' >&2; exit 2 ;;
+            */) gjcdev_checkout=${gjcdev_checkout%/} ;;
+            */.) gjcdev_checkout=${gjcdev_checkout%.} ;;
+            *) break ;;
+        esac
+    done
     gjcdev_physical=$(validate_destination "$gjcdev_checkout" gjcdev)
 fi
 validate_destination "$HOME/.${mode}rc"

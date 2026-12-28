@@ -64,11 +64,14 @@ function Add-GjcDevPath {
     [CmdletBinding(SupportsShouldProcess)]
     param([string] $Directory)
 
-    # Compare expanded entries but preserve the original text and REG_EXPAND_SZ type.
+    # Expand only REG_EXPAND_SZ entries for comparison; preserve original text and type.
     $before = Get-UserPathRegistry
     $path = $before.Value
     foreach ($entry in ($path -split ';')) {
-        $candidate = [Environment]::ExpandEnvironmentVariables($entry.Trim().Trim('"'))
+        $candidate = $entry.Trim().Trim('"')
+        if ($before.Kind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+            $candidate = [Environment]::ExpandEnvironmentVariables($candidate)
+        }
         if ($candidate.Replace('/', '\').TrimEnd('\') -ieq $Directory) { return }
     }
     if (-not $PSCmdlet.ShouldProcess($Directory, 'Append gjcdev launcher directory to user PATH')) { return }

@@ -57,7 +57,7 @@ try {
         $originalPath = $env:Path
         try {
             . $installer -NoTools -NoProfile -NoGitConfig
-            $registry = @{ Value = '%SystemRoot%\System32;C:\tools'; Kind = 'ExpandString'; Writes = 0; Reads = 0 }
+            $registry = @{ Value = '%SystemRoot%\System32;C:\tools'; Kind = [Microsoft.Win32.RegistryValueKind]::ExpandString; Writes = 0; Reads = 0 }
             function Get-UserPathRegistry {
                 $registry.Reads++
                 if ($registry.Reads -eq 2 -and $race) { $registry.Value += ';C:\another' }
@@ -74,10 +74,24 @@ try {
             $race = $false
             Add-GjcDevPath $dir
             Add-GjcDevPath $dir.ToUpperInvariant()
-            if ($registry.Writes -ne 1 -or $registry.Kind -ne 'ExpandString' -or
+            if ($registry.Writes -ne 1 -or $registry.Kind -ne [Microsoft.Win32.RegistryValueKind]::ExpandString -or
                 $registry.Value -cne ('%SystemRoot%\System32;C:\tools;C:\another;' + $dir)) {
                 throw 'GJC launcher installation changed existing PATH entries or duplicated the launcher.'
             }
+            $writes = $registry.Writes
+            Add-GjcDevPath (Join-Path $env:SystemRoot 'System32')
+            if ($registry.Writes -ne $writes) { throw 'ExpandString PATH entries were not expanded for comparison.' }
+            $stringDir = Join-Path $env:SystemRoot 'System32'
+            $registry.Value = '%SystemRoot%\System32;C:\tools'
+            $registry.Kind = [Microsoft.Win32.RegistryValueKind]::String
+            $registry.Writes = 0
+            Add-GjcDevPath $stringDir
+            if ($registry.Writes -ne 1 -or $registry.Kind -ne [Microsoft.Win32.RegistryValueKind]::String -or
+                $registry.Value -cne ('%SystemRoot%\System32;C:\tools;' + $stringDir)) {
+                throw 'String PATH entries were expanded or their registry type changed.'
+            }
+            Add-GjcDevPath $stringDir
+            if ($registry.Writes -ne 1) { throw 'Literal launcher PATH entry was duplicated.' }
         } finally { $env:Path = $originalPath }
     }
 
@@ -152,6 +166,17 @@ try {
                 throw "Incorrect GJC updater invocation: $launcher"
             }
         }
+        $cmdDir = Join-Path $tempRoot 'launcher!'
+        Copy-Item -LiteralPath (Split-Path -Parent $cmd) -Destination $cmdDir -Recurse
+        $savedCmdPath = $env:Path
+        try {
+            # Invalid usage must return before profile loading, even in a path containing '!'.
+            $env:Path = "$cmdDir;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$env:SystemRoot\System32"
+            $usage = & $env:ComSpec /d /v:on /c 'set ERRORLEVEL=0&gjcdev update extra 2>&1'
+            if ($LASTEXITCODE -ne 2 -or ($usage -join "`n") -notmatch 'Usage: gjcdev update') {
+                throw "CMD launcher did not preserve the usage exit code through PATH: $LASTEXITCODE"
+            }
+        } finally { $env:Path = $savedCmdPath }
         Push-Location -LiteralPath $tempRoot
         try {
             h

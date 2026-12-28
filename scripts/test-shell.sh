@@ -154,6 +154,15 @@ with tempfile.TemporaryDirectory(prefix='dotfiles-shell-') as temporary:
         check([Path(arg).resolve() for arg in actual], [updater.resolve(), (home / 'gjc-upstream-dev').resolve()],
               f'{name} explicit bootstrap')
 
+    # A machine-local Mac override must win even when reloading an older shell.
+    local = home / '.config/dotfiles/local/shell.sh'
+    local.parent.mkdir(parents=True)
+    local.write_text('export GJCDEV_REPO="$HOME/legacy dev"\n')
+    check(run('zsh', 'GJCDEV_REPO=/old; . "$HOME/.zshrc"; . "$HOME/.zshrc"; '
+              'printf "%s" "$GJCDEV_REPO" > "$RESULT"'),
+          str(home / 'legacy dev').encode(), 'Zsh machine-local checkout survives reload')
+    local.unlink()
+
     # Both intentional architecture orders survive repeated sourcing and deduplication.
     for first, second in ((native, intel), (intel, native)):
         initial = f'{first}:{second}:{tools}:{first}'
