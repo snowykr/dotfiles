@@ -59,17 +59,36 @@ kps() {
     done
 }
 
-# Do not run destructive git restore/reset operations when updating a checkout.
+# Resolve the updater while sourcing this file, not in the CLI's working directory.
+if [ -n "${ZSH_VERSION:-}" ]; then
+    _dotfiles_common=${(%):-%x}
+else
+    _dotfiles_common=${BASH_SOURCE[0]}
+fi
+case $_dotfiles_common in /*) ;; *) _dotfiles_common=$PWD/$_dotfiles_common ;; esac
+_gjcdev_updater=${_dotfiles_common%/*}/../scripts/update-gjcdev.mjs
+unset _dotfiles_common
+
 gjcdev() {
-    local repo="${GJCDEV_REPO:-$HOME/gjc-upstream-dev}"
+    local repo cli
+    if [ "${1:-}" = update ] && [ "$#" -ne 1 ]; then
+        printf 'Usage: gjcdev update\n' >&2; return 2
+    fi
+    repo=${GJCDEV_REPO:-$HOME/gjc-upstream-dev}
+    case "$repo" in
+        */../*|*/..) printf 'GJCDEV_REPO must not contain .. components.\n' >&2; return 2 ;;
+        /*) ;;
+        *) printf 'GJCDEV_REPO must be an absolute path: %s\n' "$repo" >&2; return 2 ;;
+    esac
+    if ! command -v bun >/dev/null 2>&1; then
+        printf 'Bun is not installed. Install it with npm install -g bun (or https://bun.sh/) and retry.\n' >&2
+        return 1
+    fi
     if [ "${1:-}" = update ]; then
-        [ "$#" -eq 1 ] || { printf 'Usage: gjcdev update\n' >&2; return 2; }
-        (
-            cd "$repo" || exit 1
-            [ -z "$(git status --porcelain)" ] || { printf 'Development checkout has local changes\n' >&2; exit 1; }
-            git switch dev && git pull --ff-only && bun install --frozen-lockfile && bun run build:native
-        )
+        bun "$_gjcdev_updater" "$repo"
     else
-        bun "$repo/packages/coding-agent/src/cli.ts" "$@"
+        cli="$repo/packages/coding-agent/src/cli.ts"
+        [ -f "$cli" ] || { printf 'GJC CLI not found at %s; run gjcdev update\n' "$cli" >&2; return 1; }
+        bun "$cli" "$@"
     fi
 }

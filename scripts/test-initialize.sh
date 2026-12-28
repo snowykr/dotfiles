@@ -141,6 +141,40 @@ mkdir -p "$root/apps"
 TEST_LOG="$root/brew-log" HOME="$root/apps" "$repo/initialize.sh" --homebrew --no-macos --no-packages > "$root/apps-run"
 [ "$(cat "$root/brew-log")" = "brew bundle --file $repo/Brewfile" ]
 
+# Isolate GJC opt-in from editor preflight and real package managers.
+(
+    export HOME="$root/dev home" MOCK_OS=Linux GJCDEV_REPO="$root/custom checkout"
+    setup="$root/dev setup"
+    mkdir -p "$setup/scripts" "$setup/shell" "$setup/config/nvim" "$HOME"
+    cp "$repo/initialize.sh" "$setup/"
+    printf '#!/bin/sh\nexit 0\n' > "$setup/scripts/install-tools.sh"
+    touch "$setup/scripts/update-gjcdev.mjs" "$setup/shell/bashrc"
+    printf '%s\n' '#!/bin/sh' 'printf "%s\\n" "$@" >> "$HOME/calls"' > "$setup/bun"
+    chmod +x "$setup/bun" "$setup/scripts/install-tools.sh"
+    mv "$setup/bun" "$setup/bun-package"
+    printf '%s\n' '#!/bin/sh' '[ "$*" = "install -g bun" ] || exit 1' \
+        'mv "${0%/*}/bun-package" "${0%/*}/bun"' > "$setup/npm"
+    chmod +x "$setup/npm"
+    for tool in uname dirname git date mkdir mv ln readlink cat; do
+        ln -s "$(command -v "$tool")" "$setup/$tool"
+    done
+    PATH="$setup"
+    if "$setup/initialize.sh" --gjcdev --no-packages; then exit 1; fi
+    mkdir -p "$HOME/.config/nvim"
+    ln -s "$HOME/.config" "$root/alias-config"
+    for dest in "$HOME/.config/nvim/dev" "$root/alias-config/nvim/dev" "$setup/dev" "$HOME/../ambiguous"; do
+        if GJCDEV_REPO="$dest" "$setup/initialize.sh" --gjcdev; then exit 1; fi
+    done
+    "$setup/initialize.sh" --gjcdev --dry-run
+    [ ! -e "$HOME/calls" ] && [ ! -e "$HOME/.gitconfig" ] || exit 1
+    "$setup/initialize.sh"
+    [ ! -e "$HOME/calls" ] && [ ! -e "$setup/bun" ] || exit 1
+    "$setup/initialize.sh" --gjcdev
+    physical=$(CDPATH='' cd -- "$setup" && pwd -P)
+    [ "$(cat "$HOME/calls")" = "$physical/scripts/update-gjcdev.mjs
+$GJCDEV_REPO" ]
+)
+
 # Invalid requests and unsupported platforms fail before changing HOME.
 if HOME="$root/invalid" "$repo/initialize.sh" --shell fish --no-packages > "$root/error" 2>&1; then
     printf 'Invalid shell override should fail\n' >&2

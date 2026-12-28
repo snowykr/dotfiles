@@ -7,10 +7,11 @@ dry_run=0
 with_brew=0
 with_macos=1
 with_tools=1
+with_gjcdev=0
 with_auto_update=0
 
 usage() {
-    printf 'Usage: %s [--dry-run] [--shell auto|zsh|bash] [--no-packages] [--homebrew] [--no-macos] [--auto-update]\n' "$0"
+    printf 'Usage: %s [--dry-run] [--shell auto|zsh|bash] [--no-packages] [--gjcdev] [--homebrew] [--no-macos] [--auto-update]\n' "$0"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -21,6 +22,7 @@ while [ "$#" -gt 0 ]; do
             mode=$2
             shift ;;
         --no-packages) with_tools=0 ;;
+        --gjcdev) with_gjcdev=1 ;;
         --homebrew) with_brew=1 ;;
         --no-macos) with_macos=0 ;;
         --auto-update) with_auto_update=1 ;;
@@ -29,6 +31,11 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+
+if [ "$with_gjcdev" -eq 1 ] && [ "$with_tools" -eq 0 ]; then
+    printf '%s\n' '--gjcdev cannot be combined with --no-packages' >&2
+    exit 2
+fi
 
 os=$(uname -s)
 case "$os" in
@@ -106,7 +113,22 @@ validate_destination() (
                 exit 2 ;;
         esac
     fi
+    if [ "${2:-}" = gjcdev ]; then
+        printf '%s\n' "${physical%/}/$remaining"
+    elif [ "$with_gjcdev" -eq 1 ]; then
+        # A later link/backup must not move or hide the newly installed checkout.
+        case "$gjcdev_physical/" in
+            "${physical%/}/$remaining/"*) printf 'GJC checkout overlaps %s\n' "$destination" >&2; exit 2 ;;
+        esac
+        case "$gjcdev_checkout/" in
+            "$destination/"*) printf 'GJC checkout overlaps %s\n' "$destination" >&2; exit 2 ;;
+        esac
+    fi
 )
+if [ "$with_gjcdev" -eq 1 ]; then
+    gjcdev_checkout=${GJCDEV_REPO:-$HOME/gjc-upstream-dev}
+    gjcdev_physical=$(validate_destination "$gjcdev_checkout" gjcdev)
+fi
 validate_destination "$HOME/.${mode}rc"
 validate_destination "$config_dir/nvim"
 if [ "$os" = Darwin ]; then
@@ -120,6 +142,24 @@ if [ "$with_tools" -eq 1 ]; then
         "$repo/scripts/install-tools.sh" --dry-run
     else
         "$repo/scripts/install-tools.sh"
+    fi
+fi
+
+if [ "$with_gjcdev" -eq 1 ]; then
+    update_script="$repo/scripts/update-gjcdev.mjs"
+    if [ -x "$HOME/.bun/bin/bun" ]; then PATH="$PATH:$HOME/.bun/bin"; fi
+    if ! command -v bun >/dev/null 2>&1; then
+        printf 'Install: npm install -g bun\n'
+        [ "$dry_run" -eq 1 ] || npm install -g bun
+    fi
+    if [ "$dry_run" -eq 1 ]; then
+        printf 'Would run: bun %s %s\n' "$update_script" "$gjcdev_checkout"
+    else
+        command -v bun >/dev/null 2>&1 || {
+            printf 'Bun is still unavailable. Check the npm global bin directory on PATH.\n' >&2
+            exit 1
+        }
+        bun "$update_script" "$gjcdev_checkout"
     fi
 fi
 

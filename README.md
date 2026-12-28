@@ -60,6 +60,7 @@ Options:
 - `--no-macos`: leave macOS appearance, clock, Dock, Finder and power settings unchanged; package installation, including Tacit, still runs.
 - `--shell zsh|bash`: override the OS-selected shell configuration.
 - `--homebrew`: additionally install macOS apps and fonts from `Brewfile`.
+- `--gjcdev`: also prepare the development CLI below. Cannot be combined with `--no-packages`.
 
 macOS preferences include Dark appearance, a digital 24-hour clock with seconds and no AM/PM label, an auto-hiding Dock, and Finder path/file-extension display. Clock date/day options are preserved. Clock changes restart ControlCenter when it is running for the current user. Absent Dock/Finder/ControlCenter processes are not errors during headless setup; process-query and signalling failures still fail visibly.
 
@@ -87,13 +88,23 @@ The installer adds a managed block to the current PowerShell edition's user-wide
 
 Use `pyenv install <version>` and `pyenv global <version>` to select Python. Use `nvm install <version>` and `nvm use <version>` to select Node; NVM installation is skipped when standalone Node is found. Migrate standalone Node deliberately rather than having setup uninstall it. Rust's default MSVC target also needs Visual Studio Build Tools with the C++ workload and Windows SDK to link native binaries.
 
-The PowerShell profile includes the shared Git, npm and shell shortcuts. `h` goes home (spell out `Get-History`), and `hr` runs Herdr when installed. Windows uses `gcm` for `gc` (Git commit; spell out `Get-Command`), `gundo` for `gu` and `npi` for `ni`. Starship initializes in an interactive console when installed and PSReadLine supports `InViCommandMode`; older sessions keep the default prompt until PSReadLine is updated. `l` uses eza when available. `gbb` uses `git switch` when `git-switchbranch` is unavailable. `gjcdev` requires Bun and a GJC checkout. `rc` opens the user-wide PowerShell profile in a terminal editor.
+The PowerShell profile includes the shared Git, npm and shell shortcuts. `h` goes home (spell out `Get-History`), and `hr` runs Herdr when installed. Windows uses `gcm` for `gc` (Git commit; spell out `Get-Command`), `gundo` for `gu` and `npi` for `ni`. Starship initializes in an interactive console when installed and PSReadLine supports `InViCommandMode`; older sessions keep the default prompt until PSReadLine is updated. `l` uses eza when available. `gbb` uses `git switch` when `git-switchbranch` is unavailable. Use `-GjcDev` to prepare `gjcdev` and enable it in CMD (incompatible with `-NoTools`). `rc` opens the user-wide PowerShell profile in a terminal editor.
 
 When Windows OpenSSH still defaults to `cmd.exe`, start a PowerShell terminal with `ssh -t user@host powershell.exe -NoLogo`. The PTY also lets `c` clear the screen. Use `s` to refresh the current session's PATH from Windows and reapply the profile environment over SSH. This includes executables installed in `~\.local\bin` (such as Claude Code), `$env:BUN_INSTALL\bin` and `~\.opencode\bin`. To load new shortcut definitions in an already open shell, run `. $PROFILE.CurrentUserAllHosts` in that shell. Keep machine-specific settings outside Git in `%LOCALAPPDATA%\dotfiles\local\profile.ps1`.
 
 From the installed checkout on `main`, run `./maintain-windows.ps1 -Action update` to check for updates now. Opt in to a 15-minute background check with `./maintain-windows.ps1 -Action enable`. The task runs under your signed-in user account without opening a terminal. Git must be able to reach the private `origin` without prompting. Updates only fast-forward a clean `main` from `origin/main` and leave package installation and setup to the installer.
 
 Run `./maintain-windows.ps1 -Action enable` once after pulling this change to switch an existing console-based task to the background launcher and keep its schedule. Use an elevated PowerShell session under the same account if the task was registered as administrator. `-Action status` shows the launcher and recent results, and `-Action disable` removes the task.
+
+## GJC development CLI
+
+`gjcdev` runs the TypeScript CLI from a separate [GJC](https://github.com/Yeachan-Heo/gajae-code) `dev` checkout. It does not replace `gjc`. Shell startup and ordinary launches never bootstrap or update the checkout. WSL and native Windows use separate installations.
+
+- During setup, use `./initialize.sh --gjcdev` (macOS/Linux/WSL) or `.\install-windows.ps1 -GjcDev` (Windows). The Unix option uses npm to install missing Bun; Windows uses WinGet. Previews do not clone or build. Reload your shell after setup. On Windows, sign out and back in to pick up the CMD launcher on the user PATH.
+- In an already configured Bash, Zsh or PowerShell session with Git and Bun available, run `gjcdev update` for **both first install and updates**, then `gjcdev --version`. Use a working Rustup and native C/C++ toolchain (MSVC and Windows SDK on Windows). Allow space and time for a Rust toolchain download and native compilation.
+- The default is `gjc-upstream-dev` in your home directory. To reuse an existing Mac checkout, put `export GJCDEV_REPO="$HOME/Documents/coding/gajae-code-upstream"` in `~/.config/dotfiles/local/shell.sh` before reloading Zsh. On Windows set `$env:GJCDEV_REPO` in `%LOCALAPPDATA%\dotfiles\local\profile.ps1`. Use an absolute path without `..` components outside the linked configuration directories. Export the override in the installer process as well when running setup. No directories are moved.
+
+`update` clones a missing checkout or fast-forwards a clean `dev` branch from the official `origin`. It refuses other branches, local changes (including untracked files), unrelated directories and local-only commits. Resolve them manually; do not reset your work. Each successful sync runs `bun install --frozen-lockfile` and `bun run build:native` from that checkout, executing upstream code. A failed build does not roll back the sync: fix the cause and rerun `gjcdev update`. Do not edit or switch branches during an update. After an interruption, check for a running update before removing a stale empty `<checkout>.gjcdev-lock` directory.
 
 ## Maintain
 
@@ -284,7 +295,8 @@ sh scripts/test-scheduler.sh
 sh scripts/test-install-tools.sh
 sh scripts/test-local-overrides.sh
 sh scripts/test-shell.sh
+sh scripts/test-gjcdev.sh
 nvim --headless -u NONE -l scripts/test-nvim.lua
 ```
 
-Tests use temporary Git repositories and mock both operating systems, package managers, preference/power writes and scheduler commands. They do not install packages, register real jobs or change host preferences. The shell suite requires Python 3, Bash and Zsh. GitHub Actions runs all seven suites on Ubuntu 24.04 and macOS for pull requests and main updates, using a SHA-256-verified Neovim 0.12.4 release. CI installs test dependencies only; it never runs product initialization against the runner's real HOME.
+Tests use temporary Git repositories and mock both operating systems, package managers, preference/power writes and scheduler commands. They do not install packages, register real jobs or change host preferences. The shell suite requires Python 3, Bash and Zsh. The GJC update suite uses Python 3, Git and Node.js with a local remote and a stub Bun. GitHub Actions runs all eight suites on Ubuntu 24.04 and macOS for pull requests and main updates, using a SHA-256-verified Neovim 0.12.4 release. CI installs test dependencies only; it never runs product initialization against the runner's real HOME.

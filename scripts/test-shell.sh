@@ -110,6 +110,27 @@ with tempfile.TemporaryDirectory(prefix='dotfiles-shell-') as temporary:
                   'if alias "$shortcut" >/dev/null 2>&1; then printf "%s\\n" "$shortcut"; fi; '
                   'done > "$RESULT"'), b'', f'{name} removed aliases')
 
+    # Loading a profile or launching without a checkout must not trigger installation.
+    dev = root / 'custom dev'
+    cli = dev / 'packages/coding-agent/src/cli.ts'
+    cli.parent.mkdir(parents=True)
+    cli.touch()
+    updater = checkout.parent / 'scripts/update-gjcdev.mjs'
+    updater.parent.mkdir()
+    updater.touch()
+    (tools / 'bun').write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$RESULT"\nexit 17\n')
+    (tools / 'bun').chmod(0o755)
+    for name in shells:
+        load = f'. "$HOME/.{name}rc"; '
+        check(run(name, load + 'gjcdev --version && exit 1; gjcdev update extra && exit 1; '
+                  'printf done >> "$RESULT"'), b'done', f'{name} no implicit bootstrap')
+        check(run(name, load + 'gjcdev --flag "two words"; test "$?" = 17',
+                  extra={'GJCDEV_REPO': str(dev)}),
+              f'{cli}\n--flag\ntwo words\n'.encode(), f'{name} CLI path, argv and status')
+        actual = run(name, load + 'gjcdev update; test "$?" = 17').decode().splitlines()
+        check([Path(arg).resolve() for arg in actual], [updater.resolve(), (home / 'gjc-upstream-dev').resolve()],
+              f'{name} explicit bootstrap')
+
     # Both intentional architecture orders survive repeated sourcing and deduplication.
     for first, second in ((native, intel), (intel, native)):
         initial = f'{first}:{second}:{tools}:{first}'
